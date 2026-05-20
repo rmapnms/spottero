@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Spottero",
+    "slug": "spottero",
+    "scheme": "spottero",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/spottero-icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": false,
+    "splash": {
+      "image": "./assets/spottero-splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#070b1a"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.enemesios.spottero",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.enemesios.spottero",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/spottero-adaptive-icon.png",
+        "backgroundColor": "#070b1a"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-web-browser",
+      [
+        "@rnmapbox/maps",
+        {}
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "e1cf65f2-98e9-4248-bc48-ace9231a73e4"
+      }
+    },
+    "owner": "enemesios"
+  }
+}
