@@ -15,6 +15,7 @@
     },
     "ios": {
       "supportsTablet": true,
+      "jsEngine": "jsc",
       "bundleIdentifier": "com.enemesios.spottero",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
@@ -39,11 +40,11 @@
         {}
       ]
     ],
+    "owner": "enemesios",
     "extra": {
       "eas": {
-        "projectId": "e1cf65f2-98e9-4248-bc48-ace9231a73e4"
+        "projectId": "9c5f00c6-9a78-4133-8196-61f23e0750e0"
       }
-    },
-    "owner": "enemesios"
+    }
   }
 }
