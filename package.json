@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
-    "@rnmapbox/maps": "10.2.7",
+    "@rnmapbox/maps": "^10.3.1",
     "@supabase/supabase-js": "2.105.4",
     "dotenv": "^17.4.2",
     "expo": "^54.0.0",
