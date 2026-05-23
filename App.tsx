@@ -18,6 +18,10 @@ import { supabase } from "./lib/supabase";
 import * as WebBrowser from "expo-web-browser";
 import { makeRedirectUri } from "expo-auth-session";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
+import { BottomNav } from "./src/components/BottomNav";
+import { CarAvatar } from "./src/components/CarAvatar";
+import { PremiumMarker } from "./src/components/PremiumMarker";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -322,29 +326,6 @@ function inferCarSizeFromModel(modelName: string): CarSize {
   return "medium";
 }
 
-function CarAvatar({
-  color,
-  size,
-}: {
-  color: string | null | undefined;
-  size: CarSize;
-}) {
-  const width = size === "large" ? 108 : size === "small" ? 78 : 92;
-  const bodyColor = getColorHex(color);
-
-  return (
-    <View style={[styles.carAvatar, { width }]}>
-      <View style={[styles.carAvatarTop, { backgroundColor: bodyColor }]} />
-      <View style={[styles.carAvatarBody, { backgroundColor: bodyColor }]}>
-        <View style={styles.carAvatarWindow} />
-        <View style={styles.carAvatarWindow} />
-      </View>
-      <View style={styles.carAvatarWheelLeft} />
-      <View style={styles.carAvatarWheelRight} />
-    </View>
-  );
-}
-
 function distanceKm(a: Coordinate, b: Coordinate) {
   const r = 6371;
   const dLat = ((b.latitude - a.latitude) * Math.PI) / 180;
@@ -379,6 +360,7 @@ export default function App() {
   if (authLoading) {
     return (
       <SafeAreaProvider>
+      <StatusBar style="dark" backgroundColor="#F5F5F7" />
         <View style={styles.center}>
           <ActivityIndicator />
         </View>
@@ -388,6 +370,7 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
+      <StatusBar style="dark" backgroundColor="#F5F5F7" />
       {session ? <SpotteroApp session={session} /> : <AuthScreen />}
     </SafeAreaProvider>
   );
@@ -397,10 +380,16 @@ function AuthScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
 
   async function signIn() {
     if (!email.trim() || !password.trim()) {
       Alert.alert("Missing details", "Enter email and password.");
+      return;
+    }
+
+    if (!acceptedTerms) {
+      Alert.alert("Agreement required", "Please accept the beta Terms of Use and Privacy Notice before continuing.");
       return;
     }
 
@@ -422,6 +411,11 @@ function AuthScreen() {
       return;
     }
 
+    if (!acceptedTerms) {
+      Alert.alert("Agreement required", "Please accept the beta Terms of Use and Privacy Notice before continuing.");
+      return;
+    }
+
     setLoading(true);
 
     const { error } = await supabase.auth.signUp({
@@ -437,6 +431,11 @@ function AuthScreen() {
   }
 
   async function signInWithGoogle() {
+    if (!acceptedTerms) {
+      Alert.alert("Agreement required", "Please accept the beta Terms of Use and Privacy Notice before continuing.");
+      return;
+    }
+
     try {
       setLoading(true);
 
@@ -514,6 +513,21 @@ function AuthScreen() {
     }
   }
 
+
+  function showTerms() {
+    Alert.alert(
+      "Spottero Beta Terms",
+      "Spottero is a beta community coordination tool. Parking availability is user-generated and is not guaranteed. You are responsible for obeying local parking rules, road laws, private-property restrictions, and safety requirements. Do not list illegal, unsafe, restricted, or unavailable parking spots. Spottero may remove listings or accounts that appear abusive, unsafe, fraudulent, or unlawful."
+    );
+  }
+
+  function showPrivacyNotice() {
+    Alert.alert(
+      "Privacy Notice",
+      "Spottero uses account details, vehicle details, approximate location, listed spot locations, and handoff activity to operate the beta. Location and parking data may be shared with the relevant owner/driver during a handoff. Do not use the app if you are uncomfortable sharing this information during testing."
+    );
+  }
+
   return (
     <SafeAreaView style={styles.authContainer} edges={["top", "left", "right", "bottom"]}>
       <Text style={styles.authTitle}>Spottero</Text>
@@ -543,6 +557,25 @@ function AuthScreen() {
         style={styles.input}
       />
 
+      <Pressable style={styles.agreementBox} onPress={() => setAcceptedTerms((prev) => !prev)}>
+        <View style={[styles.checkbox, acceptedTerms && styles.checkboxChecked]}>
+          <Text style={styles.checkboxMark}>{acceptedTerms ? "✓" : ""}</Text>
+        </View>
+        <Text style={styles.agreementText}>
+          I agree to the Spottero beta Terms of Use and Privacy Notice.
+        </Text>
+      </Pressable>
+
+      <View style={styles.legalLinksRow}>
+        <Pressable onPress={showTerms}>
+          <Text style={styles.legalLink}>View Terms</Text>
+        </Pressable>
+        <Text style={styles.legalSeparator}>•</Text>
+        <Pressable onPress={showPrivacyNotice}>
+          <Text style={styles.legalLink}>View Privacy Notice</Text>
+        </Pressable>
+      </View>
+
       <Pressable style={styles.primaryButton} onPress={signIn} disabled={loading}>
         <Text style={styles.primaryButtonText}>{loading ? "Please wait..." : "Login"}</Text>
       </Pressable>
@@ -565,6 +598,8 @@ function SpotteroApp({ session }: { session: Session }) {
 
   const [name, setName] = useState(session.user.email ?? "Spottero User");
   const [subscriptionActive, setSubscriptionActive] = useState(true);
+  const [feedbackMessage, setFeedbackMessage] = useState("");
+  const [sendingFeedback, setSendingFeedback] = useState(false);
 
   const [region, setRegion] = useState(initialRegion);
   const [locationReady, setLocationReady] = useState(false);
@@ -850,6 +885,28 @@ function SpotteroApp({ session }: { session: Session }) {
   const myListedSpots = spots
     .filter((spot) => spot.owner_id === userId)
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+
+  const activeOwnedListedSpots = myListedSpots.filter((spot) => {
+    if (spot.status === "claimed") return true;
+    if (spot.status !== "available") return false;
+    return getRemainingSeconds(spot.available_until, nowTick) > 0;
+  });
+
+  const activeOwnedAvailableSpot =
+    activeOwnedListedSpots.find((spot) => spot.status === "available") ?? null;
+
+  const latestCancelledOwnerHandoff =
+    handoffs
+      .filter((handoff) => handoff.owner_id === userId && handoff.status === "cancelled")
+      .sort(
+        (a, b) =>
+          Date.parse(b.completed_at ?? b.created_at) -
+          Date.parse(a.completed_at ?? a.created_at)
+      )[0] ?? null;
+
+  const latestCancelledOwnerSpot = latestCancelledOwnerHandoff
+    ? spots.find((spot) => spot.id === latestCancelledOwnerHandoff.spot_id)
+    : undefined;
 
   const claimedHistory = handoffs
     .filter((handoff) => handoff.driver_id === userId && handoff.status === "completed")
@@ -1640,11 +1697,6 @@ function SpotteroApp({ session }: { session: Session }) {
   }
 
   async function searchParking() {
-    if (!subscriptionActive) {
-      Alert.alert("Subscription required", "Spottero Plus (€5/month) is required.");
-      return;
-    }
-
     if (!activeCar) {
       Alert.alert("No car selected", "Add and select a car first.");
       navigate("cars");
@@ -1678,11 +1730,6 @@ function SpotteroApp({ session }: { session: Session }) {
   }
 
   async function listMySpot() {
-    if (!subscriptionActive) {
-      Alert.alert("Subscription required", "Spottero Plus (€5/month) is required.");
-      return;
-    }
-
     if (!spotAddress.trim() || !spotCoordinate) {
       Alert.alert("Address required", "Search and select the exact parking spot address.");
       return;
@@ -1894,11 +1941,6 @@ function SpotteroApp({ session }: { session: Session }) {
   }
 
   async function claimSpot(spot: Spot) {
-    if (!subscriptionActive) {
-      Alert.alert("Subscription required", "Spottero Plus (€5/month) is required.");
-      return;
-    }
-
     if (!activeCar) {
       Alert.alert("No car selected", "Add and select a car first.");
       return;
@@ -2021,7 +2063,7 @@ function SpotteroApp({ session }: { session: Session }) {
     setRegion(spotRegion);
     moveCamera(spotRegion, 16);
 
-    Alert.alert("Spot claimed", `Reserved for €${price}.`);
+    Alert.alert("Spot claimed", "Spot reserved for beta testing.");
     navigate("active");
   }
 
@@ -2045,16 +2087,22 @@ function SpotteroApp({ session }: { session: Session }) {
 
   async function cancelHandoff(handoff: Handoff) {
     const isParticipant = handoff.driver_id === userId || handoff.owner_id === userId;
+    const isDriver = handoff.driver_id === userId;
 
     if (!isParticipant) {
       Alert.alert("Cancel unavailable", "Only the driver or owner can cancel this handoff.");
       return;
     }
 
-    Alert.alert("Cancel handoff", "Cancel this handoff and remove the spot from the live market?", [
-      { text: "Keep handoff", style: "cancel" },
+    const title = isDriver ? "Cancel claim" : "Cancel handoff";
+    const message = isDriver
+      ? "Cancel your claim? The spot owner will be notified and can re-advertise the spot."
+      : "Cancel this handoff and remove the spot from the live market?";
+
+    Alert.alert(title, message, [
+      { text: "Keep it", style: "cancel" },
       {
-        text: "Cancel handoff",
+        text: isDriver ? "Cancel claim" : "Cancel handoff",
         style: "destructive",
         onPress: async () => {
           setNavigating(false);
@@ -2093,12 +2141,19 @@ function SpotteroApp({ session }: { session: Session }) {
           const otherUserId = handoff.driver_id === userId ? handoff.owner_id : handoff.driver_id;
           await sendPushNotificationToUser(
             otherUserId,
-            "Handoff cancelled",
-            "The active parking handoff was cancelled.",
+            isDriver ? "Claim cancelled" : "Handoff cancelled",
+            isDriver
+              ? "The driver cancelled their claim. You can re-advertise the spot from the Active tab."
+              : "The active parking handoff was cancelled.",
             { screen: "active", handoffId: handoff.id }
           );
 
-          Alert.alert("Handoff cancelled", "The handoff has been cancelled.");
+          Alert.alert(
+            isDriver ? "Claim cancelled" : "Handoff cancelled",
+            isDriver
+              ? "Your claim was cancelled. The owner has been notified."
+              : "The handoff has been cancelled."
+          );
         },
       },
     ]);
@@ -2161,6 +2216,29 @@ function SpotteroApp({ session }: { session: Session }) {
         },
       ]
     );
+  }
+
+  function prepareRelistCancelledSpot(handoff: Handoff, spot: Spot | undefined) {
+    if (!spot) {
+      Alert.alert("Spot unavailable", "Could not load the original spot details.");
+      return;
+    }
+
+    if (handoff.owner_id !== userId) {
+      Alert.alert("Owner only", "Only the spot owner can re-advertise this spot.");
+      return;
+    }
+
+    setEditingSpotId(null);
+    setSpotAddress(spot.address ?? "");
+    setSpotCoordinate({ latitude: spot.lat, longitude: spot.lng });
+    setOwnerSpotSize(spot.size);
+    setSpotAvailabilityMinutes(spot.availability_minutes ?? 10);
+    navigate("list");
+
+    setTimeout(() => {
+      moveCamera({ latitude: spot.lat, longitude: spot.lng }, 16);
+    }, 250);
   }
 
   async function markArrived(handoffId: string) {
@@ -2233,7 +2311,7 @@ function SpotteroApp({ session }: { session: Session }) {
       { screen: "history", handoffId: handoff.id }
     );
 
-    Alert.alert("Handoff complete", `Payout recorded: €${handoff.price}`);
+    Alert.alert("Handoff complete", "The handoff was completed.");
   }
 
   async function updateProfile() {
@@ -2249,6 +2327,67 @@ function SpotteroApp({ session }: { session: Session }) {
     else Alert.alert("Profile saved", "Your profile was updated.");
   }
 
+
+  async function openFeedbackEmail() {
+    const subject = encodeURIComponent("Spottero beta feedback");
+    const body = encodeURIComponent(
+      `Hi Spottero team,\n\nMy feedback:\n\n${feedbackMessage || ""}\n\nUser: ${session.user.email ?? userId}`
+    );
+    const url = `mailto:spottero.app@gmail.com?subject=${subject}&body=${body}`;
+
+    const canOpen = await Linking.canOpenURL(url);
+    if (!canOpen) {
+      Alert.alert("Email unavailable", "Please email us directly at spottero.app@gmail.com.");
+      return;
+    }
+
+    await Linking.openURL(url);
+  }
+
+  async function submitFeedback() {
+    const message = feedbackMessage.trim();
+
+    if (!message) {
+      Alert.alert("Feedback empty", "Tell us what you noticed, what broke, or what would make Spottero better.");
+      return;
+    }
+
+    setSendingFeedback(true);
+
+    const { error } = await supabase.from("feedback").insert({
+      user_id: userId,
+      email: session.user.email,
+      message,
+    });
+
+    setSendingFeedback(false);
+
+    if (error) {
+      Alert.alert(
+        "Feedback not saved",
+        "We could not save this inside the app. You can still email it to spottero.app@gmail.com."
+      );
+      return;
+    }
+
+    setFeedbackMessage("");
+    Alert.alert("Thank you", "Your feedback was sent.");
+  }
+
+  function showBetaTerms() {
+    Alert.alert(
+      "Spottero Beta Terms",
+      "Spottero is currently a free beta. Listings are user-generated and parking availability is not guaranteed. Users are responsible for checking signs, local laws, private-property rules, safety, and whether a spot is legally usable. Do not list illegal, unsafe, restricted, or unavailable spaces. Spottero may remove unsafe or abusive use."
+    );
+  }
+
+  function showBetaPrivacy() {
+    Alert.alert(
+      "Privacy Notice",
+      "Spottero uses account data, vehicle data, approximate location, listed spot locations, handoff activity, push tokens, and feedback to operate and improve the beta. Location/vehicle details may be visible to the relevant owner or driver during a handoff."
+    );
+  }
+
   async function refreshData() {
     await loadInitialData();
     Alert.alert("Refreshed", "Latest data loaded.");
@@ -2261,90 +2400,41 @@ function SpotteroApp({ session }: { session: Session }) {
   return (
     <SafeAreaView style={styles.safe} edges={["top", "left", "right"]}>
       <View style={styles.fixedHeader}>
-        <Pressable onPress={() => setMenuOpen((prev) => !prev)}>
-          <Text style={styles.burger}>☰</Text>
+        <View>
+          <Text style={styles.title}>Spottero</Text>
+          <Text style={styles.headerSubtitle}>
+            {screen === "market"
+              ? "Find parking nearby"
+              : screen === "active"
+              ? "Current handoff"
+              : screen === "list"
+              ? "Share your spot"
+              : screen === "cars"
+              ? "Your vehicles"
+              : screen === "account"
+              ? "Profile & trust"
+              : screen === "wallet"
+              ? "Beta"
+              : "Activity"}
+          </Text>
+        </View>
+        <Pressable style={styles.headerPill} onPress={refreshData}>
+          <Text style={styles.headerPillText}>Refresh</Text>
         </Pressable>
-        <Text style={styles.title}>Spottero</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
-        {menuOpen && (
-          <View style={styles.menu}>
-            <MenuItem label="Market" onPress={() => navigate("market")} />
-            <MenuItem label="Active Claim" onPress={() => navigate("active")} />
-            <MenuItem label="List Spot" onPress={() => navigate("list")} />
-            <MenuItem label="History" onPress={() => navigate("history")} />
-            <MenuItem label="Handoffs" onPress={() => navigate("handoffs")} />
-            <MenuItem label="Wallet" onPress={() => navigate("wallet")} />
-            <MenuItem label="Cars" onPress={() => navigate("cars")} />
-            <MenuItem label="Account" onPress={() => navigate("account")} />
-          </View>
-        )}
-
-        {loadingData && <Text style={styles.meta}>Loading backend data...</Text>}
-        {lastLiveUpdate && <Text style={styles.liveMeta}>Live synced at {lastLiveUpdate}</Text>}
+      <ScrollView style={styles.screenScroller} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+        {loadingData && <Text style={styles.meta}>Loading latest data…</Text>}
+        {lastLiveUpdate && <Text style={styles.liveMeta}>Synced {lastLiveUpdate}</Text>}
 
         {screen === "market" && (
-          <>
-            <View style={styles.searchBox}>
-              <TextInput
-                value={destination}
-                onChangeText={(text) => {
-                  setDestination(text);
-                  setSelectedDestination(null);
-                  setDestinationCoordinate(null);
-                }}
-                placeholder="Search destination"
-                placeholderTextColor="#8b93a7"
-                style={styles.inputNoMargin}
-              />
-
-              {searchingDestination && (
-                <View style={styles.loadingRow}>
-                  <ActivityIndicator />
-                  <Text style={styles.loadingText}>Searching...</Text>
-                </View>
-              )}
-
-              {destinationResults.length > 0 && (
-                <View style={styles.resultsBox}>
-                  {destinationResults.map((result) => (
-                    <Pressable
-                      key={result.id}
-                      style={styles.resultItem}
-                      onPress={() => selectDestination(result)}
-                    >
-                      <Text style={styles.resultText}>{result.place_name}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-              )}
-            </View>
-
-            <Text style={styles.meta}>
-              Destination: {selectedDestination ? "Selected" : "Not selected"}
-            </Text>
-            <Text style={styles.meta}>
-              Location: {locationReady ? "Using your current location" : "Using demo location"}
-            </Text>
-            <Text style={styles.meta}>
-              Active car:{" "}
-              {activeCar
-                ? `${activeCar.color ?? ""} ${activeCar.year} ${activeCar.make} ${activeCar.model} · ${activeCar.size} · ${maskLicensePlate(activeCar.license_plate)}`
-                : "None"}
-            </Text>
-            <Text style={styles.helpText}>{searchInfoText}</Text>
-
-            <Pressable style={styles.primaryButton} onPress={searchParking}>
-              <Text style={styles.primaryButtonText}>Search Parking</Text>
-            </Pressable>
-
+          <View style={styles.marketStage}>
             <View style={styles.mapWrapper}>
               <Mapbox.MapView
                 style={styles.map}
                 styleURL={Mapbox.StyleURL.Street}
-                logoEnabled
-                attributionEnabled
+                logoEnabled={false}
+                attributionEnabled={false}
                 onDidFinishLoadingMap={() => setMapReady(true)}
               >
                 <Mapbox.Camera
@@ -2361,14 +2451,14 @@ function SpotteroApp({ session }: { session: Session }) {
                     id="destination"
                     coordinate={[destinationCoordinate.longitude, destinationCoordinate.latitude]}
                   >
-                    <View style={[styles.markerDot, styles.destinationMarker]} />
+                    <PremiumMarker variant="destination" />
                   </Mapbox.PointAnnotation>
                 ) : (
                   <Mapbox.PointAnnotation
                     id="search-area"
                     coordinate={[region.longitude, region.latitude]}
                   >
-                    <View style={[styles.markerDot, styles.destinationMarker]} />
+                    <PremiumMarker variant="destination" />
                   </Mapbox.PointAnnotation>
                 )}
 
@@ -2378,69 +2468,172 @@ function SpotteroApp({ session }: { session: Session }) {
                     id={`spot-${spot.id}`}
                     coordinate={[spot.lng, spot.lat]}
                   >
-                    <View
-                      style={[
-                        styles.markerDot,
-                        spot.status === "available"
-                          ? styles.availableMarker
-                          : styles.claimedMarker,
-                      ]}
+                    <PremiumMarker
+                      variant={spot.status === "available" ? "available" : "claimed"}
+                      label="P"
                     />
                   </Mapbox.PointAnnotation>
                 ))}
               </Mapbox.MapView>
 
+              <View style={styles.floatingSearchCard}>
+                <Text style={styles.searchEyebrow}>Where are you heading?</Text>
+                <TextInput
+                  value={destination}
+                  onChangeText={(text) => {
+                    setDestination(text);
+                    setSelectedDestination(null);
+                    setDestinationCoordinate(null);
+                  }}
+                  placeholder="Search destination"
+                  placeholderTextColor="#8A8A8A"
+                  style={styles.inputNoMargin}
+                />
+
+                {searchingDestination && (
+                  <View style={styles.loadingRow}>
+                    <ActivityIndicator />
+                    <Text style={styles.loadingText}>Searching…</Text>
+                  </View>
+                )}
+
+                {destinationResults.length > 0 && (
+                  <View style={styles.resultsBox}>
+                    {destinationResults.map((result) => (
+                      <Pressable
+                        key={result.id}
+                        style={styles.resultItem}
+                        onPress={() => selectDestination(result)}
+                      >
+                        <Text style={styles.resultText}>{result.place_name}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+
+                <Pressable style={styles.primaryButtonCompact} onPress={searchParking}>
+                  <Text style={styles.primaryButtonText}>Search parking</Text>
+                </Pressable>
+              </View>
+
               <Pressable style={styles.locateButton} onPress={locateMe}>
-                <Text style={styles.locateButtonText}>◎</Text>
+                <Text style={styles.locateButtonText}>⌖</Text>
               </Pressable>
             </View>
 
-            {navigating && <Text style={styles.success}>Navigating to your claimed spot...</Text>}
+            <View style={styles.marketSheet}>
+              <View style={styles.sheetHandle} />
 
-            {compatibleSpots.length === 0 ? (
-              <Text style={styles.empty}>
-                No compatible live spots yet. Spots appear when they are close enough and will still be available when you arrive.
-              </Text>
-            ) : (
-              compatibleSpots.map((spot) => {
-                const driverTarget = currentCoordinate ?? {
-                  latitude: region.latitude,
-                  longitude: region.longitude,
-                };
-                const destinationTarget = destinationCoordinate ?? driverTarget;
-                const kmFromDestination = distanceKm(destinationTarget, {
-                  latitude: spot.lat,
-                  longitude: spot.lng,
-                });
-                const kmToSpot = distanceKm(driverTarget, {
-                  latitude: spot.lat,
-                  longitude: spot.lng,
-                });
-                const etaMinutes = estimateDriveMinutes(kmToSpot);
-                const remainingSeconds = getRemainingSeconds(spot.available_until, nowTick);
+              <View style={styles.sheetHeaderRow}>
+                <View>
+                  <Text style={styles.sheetTitle}>
+                    {compatibleSpots.length > 0
+                      ? `${compatibleSpots.length} spots nearby`
+                      : "No spots yet"}
+                  </Text>
+                  <Text style={styles.sheetSubtitle}>{searchInfoText}</Text>
+                </View>
+                <View style={styles.sheetBadge}>
+                  <Text style={styles.sheetBadgeText}>
+                    {activeCar ? activeCar.size : "Car"}
+                  </Text>
+                </View>
+              </View>
 
-                return (
-                  <View key={spot.id} style={[styles.card, spot.id === bestSpotId && styles.bestCard]}>
-                    {spot.id === bestSpotId && <Text style={styles.badge}>Best match</Text>}
-                    <Text style={styles.cardTitle}>Live parking spot</Text>
-                    <Text style={styles.cardText}>Address: {spot.address ?? "No address saved"}</Text>
-                    <Text style={styles.cardText}>Spot size: {spot.size}</Text>
-                    <Text style={styles.cardText}>Distance from destination: {kmFromDestination} km</Text>
-                    <Text style={styles.cardText}>Estimated time to spot: {etaMinutes} min</Text>
-                    <Text style={styles.timerText}>
-                      Available for: {formatCountdown(remainingSeconds)}
-                    </Text>
-                    <Text style={styles.cardText}>Payout: €{spot.payout_amount}</Text>
-                    <Text style={styles.cardText}>Status: {spot.status}</Text>
+              <View style={styles.statusGrid}>
+                <View style={styles.statusChip}>
+                  <Text style={styles.statusValue}>
+                    {selectedDestination ? "Ready" : "Select"}
+                  </Text>
+                  <Text style={styles.statusLabel}>Destination</Text>
+                </View>
+                <View style={styles.statusChip}>
+                  <Text style={styles.statusValue}>
+                    {locationReady ? "Live" : "Demo"}
+                  </Text>
+                  <Text style={styles.statusLabel}>Location</Text>
+                </View>
+                <View style={styles.statusChip}>
+                  <Text style={styles.statusValue}>
+                    {activeCar ? maskLicensePlate(activeCar.license_plate) : "None"}
+                  </Text>
+                  <Text style={styles.statusLabel}>Active car</Text>
+                </View>
+              </View>
 
-                    <Pressable style={styles.primaryButtonSmall} onPress={() => claimSpot(spot)}>
-                      <Text style={styles.primaryButtonText}>Claim</Text>
-                    </Pressable>
-                  </View>
-                );
-              })
-            )}
-          </>
+              {navigating && (
+                <View style={styles.successBanner}>
+                  <Text style={styles.successBannerText}>Navigating to your claimed spot</Text>
+                </View>
+              )}
+
+              {compatibleSpots.length === 0 ? (
+                <View style={styles.emptyStateCard}>
+                  <Text style={styles.emptyStateTitle}>No compatible live spots</Text>
+                  <Text style={styles.empty}>
+                    Spots appear when they are close enough and will still be available when you arrive.
+                  </Text>
+                </View>
+              ) : (
+                compatibleSpots.map((spot) => {
+                  const driverTarget = currentCoordinate ?? {
+                    latitude: region.latitude,
+                    longitude: region.longitude,
+                  };
+                  const destinationTarget = destinationCoordinate ?? driverTarget;
+                  const kmFromDestination = distanceKm(destinationTarget, {
+                    latitude: spot.lat,
+                    longitude: spot.lng,
+                  });
+                  const kmToSpot = distanceKm(driverTarget, {
+                    latitude: spot.lat,
+                    longitude: spot.lng,
+                  });
+                  const etaMinutes = estimateDriveMinutes(kmToSpot);
+                  const remainingSeconds = getRemainingSeconds(spot.available_until, nowTick);
+
+                  return (
+                    <View
+                      key={spot.id}
+                      style={[styles.proSpotCard, spot.id === bestSpotId && styles.proSpotCardBest]}
+                    >
+                      <View style={styles.proSpotHeader}>
+                        <View style={styles.proSpotTextBlock}>
+                          {spot.id === bestSpotId && (
+                            <Text style={styles.recommendedTag}>Recommended</Text>
+                          )}
+                          <Text style={styles.proSpotEta}>{etaMinutes} min away</Text>
+                          <Text style={styles.proSpotAddress} numberOfLines={1}>
+                            {spot.address ?? "Address unavailable"}
+                          </Text>
+                        </View>
+
+                        <View style={styles.pricePill}>
+                          <Text style={styles.pricePillText}>Free beta</Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.proSpotMetricsRow}>
+                        <View style={styles.metricPill}>
+                          <Text style={styles.metricPillText}>{formatCountdown(remainingSeconds)} left</Text>
+                        </View>
+                        <View style={styles.metricPill}>
+                          <Text style={styles.metricPillText}>{kmFromDestination} km from destination</Text>
+                        </View>
+                        <View style={styles.metricPill}>
+                          <Text style={styles.metricPillText}>{spot.size}</Text>
+                        </View>
+                      </View>
+
+                      <Pressable style={styles.primaryButtonSmall} onPress={() => claimSpot(spot)}>
+                        <Text style={styles.primaryButtonText}>Claim spot</Text>
+                      </Pressable>
+                    </View>
+                  );
+                })
+              )}
+            </View>
+          </View>
         )}
 
         {screen === "list" && (
@@ -2449,8 +2642,7 @@ function SpotteroApp({ session }: { session: Session }) {
               {editingSpotId ? "Edit parking spot" : "List your parking spot"}
             </Text>
 
-            <Text style={styles.cardText}>Current payout: €{getPrice()}</Text>
-            <Text style={styles.cardText}>Off-peak payout is €2. Peak payout is €5.</Text>
+      
             <Text style={styles.helpText}>
               You must be at the parking spot when listing it. The listing expires automatically after the time you select, or if your GPS location moves away from the spot.
             </Text>
@@ -2506,7 +2698,7 @@ function SpotteroApp({ session }: { session: Session }) {
                   onPress={() => setOwnerSpotSize(size)}
                   style={[styles.chip, ownerSpotSize === size && styles.chipActive]}
                 >
-                  <Text style={styles.chipText}>{size}</Text>
+                  <Text style={[styles.chipText, ownerSpotSize === size && styles.chipTextActive]}>{size}</Text>
                 </Pressable>
               ))}
             </View>
@@ -2520,7 +2712,7 @@ function SpotteroApp({ session }: { session: Session }) {
                   onPress={() => setSpotAvailabilityMinutes(minutes)}
                   style={[styles.chip, spotAvailabilityMinutes === minutes && styles.chipActive]}
                 >
-                  <Text style={styles.chipText}>{minutes} min</Text>
+                  <Text style={[styles.chipText, spotAvailabilityMinutes === minutes && styles.chipTextActive]}>{minutes} min</Text>
                 </Pressable>
               ))}
             </View>
@@ -2566,7 +2758,6 @@ function SpotteroApp({ session }: { session: Session }) {
                       <Text style={styles.cardText}>Address: {spot.address ?? "No address saved"}</Text>
                       <Text style={styles.cardText}>Size: {spot.size}</Text>
                       <Text style={styles.cardText}>Status: {spot.status}</Text>
-                      <Text style={styles.cardText}>Payout: €{spot.payout_amount}</Text>
                       {spot.status === "available" && (
                         <Text style={styles.timerText}>
                           Time left: {formatCountdown(remainingSeconds)}
@@ -2607,7 +2798,6 @@ function SpotteroApp({ session }: { session: Session }) {
                       <Text style={styles.cardText}>
                         Address: {spot?.address ?? "Address unavailable"}
                       </Text>
-                      <Text style={styles.cardText}>Payout: €{handoff.price}</Text>
                       <Text style={styles.cardText}>Code: {handoff.code}</Text>
                       <Text style={styles.cardText}>Status: {handoff.status}</Text>
                       <Text style={styles.cardText}>
@@ -2635,6 +2825,43 @@ function SpotteroApp({ session }: { session: Session }) {
                 <Text style={styles.helpText}>
                   When you claim a spot or another driver claims your listed spot, the active handoff details will appear here.
                 </Text>
+
+                {activeOwnedAvailableSpot && (
+                  <View style={styles.inlinePanel}>
+                    <Text style={styles.cardTitle}>Your active listed spot</Text>
+                    <Text style={styles.cardText}>
+                      {activeOwnedAvailableSpot.address ?? "No address saved"}
+                    </Text>
+                    <Text style={styles.cardText}>Size: {activeOwnedAvailableSpot.size}</Text>
+                    <Text style={styles.timerText}>
+                      Time left: {formatCountdown(getRemainingSeconds(activeOwnedAvailableSpot.available_until, nowTick))}
+                    </Text>
+
+                    <View style={styles.actionRow}>
+                      <Pressable style={styles.primaryButtonHalf} onPress={() => startEditSpot(activeOwnedAvailableSpot)}>
+                        <Text style={styles.primaryButtonText}>Edit</Text>
+                      </Pressable>
+
+                      <Pressable style={styles.dangerButtonHalf} onPress={() => deleteSpot(activeOwnedAvailableSpot)}>
+                        <Text style={styles.primaryButtonText}>Delete</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                )}
+
+                {latestCancelledOwnerHandoff && latestCancelledOwnerSpot && (
+                  <View style={styles.warningBox}>
+                    <Text style={styles.warningText}>
+                      A driver cancelled their claim. You can re-advertise the original spot with a new availability time.
+                    </Text>
+                    <Pressable
+                      style={styles.primaryButtonCompact}
+                      onPress={() => prepareRelistCancelledSpot(latestCancelledOwnerHandoff, latestCancelledOwnerSpot)}
+                    >
+                      <Text style={styles.primaryButtonText}>Relist spot</Text>
+                    </Pressable>
+                  </View>
+                )}
               </>
             ) : (() => {
               const spot = spots.find((s) => s.id === activeHandoff.spot_id);
@@ -2691,7 +2918,6 @@ function SpotteroApp({ session }: { session: Session }) {
                       Last driver movement: {new Date(activeHandoff.driver_last_moved_at).toLocaleTimeString()}
                     </Text>
                   )}
-                  <Text style={styles.cardText}>Payout: €{activeHandoff.price}</Text>
 
                   {isOwner && activeHandoff.status === "claimed" && activeHandoff.owner_timeout_warning && (
                     <View style={styles.warningBox}>
@@ -2756,7 +2982,9 @@ function SpotteroApp({ session }: { session: Session }) {
                       style={styles.dangerButton}
                       onPress={() => cancelHandoff(activeHandoff)}
                     >
-                      <Text style={styles.primaryButtonText}>Cancel handoff</Text>
+                      <Text style={styles.primaryButtonText}>
+                        {isDriver ? "Cancel claim" : "Cancel handoff"}
+                      </Text>
                     </Pressable>
                   )}
                 </>
@@ -2780,7 +3008,6 @@ function SpotteroApp({ session }: { session: Session }) {
                     <Text style={styles.cardTitle}>Handoff</Text>
                     <Text style={styles.cardText}>Status: {handoff.status}</Text>
                     <Text style={styles.cardText}>Code: {handoff.code}</Text>
-                    <Text style={styles.cardText}>Payout: €{handoff.price}</Text>
                     <Text style={styles.cardText}>
                       Role: {handoff.driver_id === userId ? "Driver" : "Owner"}
                     </Text>
@@ -2865,7 +3092,18 @@ function SpotteroApp({ session }: { session: Session }) {
                         style={styles.dangerButton}
                         onPress={() => cancelHandoff(handoff)}
                       >
-                        <Text style={styles.primaryButtonText}>Cancel handoff</Text>
+                        <Text style={styles.primaryButtonText}>
+                          {handoff.driver_id === userId ? "Cancel claim" : "Cancel handoff"}
+                        </Text>
+                      </Pressable>
+                    )}
+
+                    {handoff.status === "cancelled" && handoff.owner_id === userId && spot && (
+                      <Pressable
+                        style={styles.primaryButtonCompact}
+                        onPress={() => prepareRelistCancelledSpot(handoff, spot)}
+                      >
+                        <Text style={styles.primaryButtonText}>Relist spot</Text>
                       </Pressable>
                     )}
 
@@ -2879,10 +3117,13 @@ function SpotteroApp({ session }: { session: Session }) {
 
         {screen === "wallet" && (
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Wallet</Text>
-            <Text style={styles.wallet}>€{walletBalance}</Text>
+            <Text style={styles.sectionTitle}>Beta status</Text>
+            <Text style={styles.cardTitle}>Free community testing</Text>
             <Text style={styles.cardText}>
-              Calculated from completed handoffs where you are the owner.
+              Spottero is currently free while we test reliability, safety, and usability with early users.
+            </Text>
+            <Text style={styles.cardText}>
+              Payments, subscriptions, and rewards are disabled during this beta phase.
             </Text>
           </View>
         )}
@@ -3132,7 +3373,7 @@ function SpotteroApp({ session }: { session: Session }) {
                             color === "White" && styles.colorSwatchLight,
                           ]}
                         />
-                        <Text style={styles.chipText}>{color}</Text>
+                        <Text style={[styles.chipText, carColor === color && styles.chipTextActive]}>{color}</Text>
                       </Pressable>
                     ))}
                   </View>
@@ -3151,7 +3392,7 @@ function SpotteroApp({ session }: { session: Session }) {
                       onPress={() => setCarSize(size)}
                       style={[styles.chip, carSize === size && styles.chipActive]}
                     >
-                      <Text style={styles.chipText}>{size}</Text>
+                      <Text style={[styles.chipText, carSize === size && styles.chipTextActive]}>{size}</Text>
                     </Pressable>
                   ))}
                 </View>
@@ -3233,20 +3474,54 @@ function SpotteroApp({ session }: { session: Session }) {
               style={styles.input}
             />
 
-            <Text style={styles.cardText}>Plan: Spottero Plus · €5/month</Text>
-            <Text style={styles.cardText}>
-              Subscription: {subscriptionActive ? "Active" : "Inactive"}
-            </Text>
-            <Text style={styles.cardText}>Monthly access fee: €5/month</Text>
-
-            <Pressable
-              style={subscriptionActive ? styles.dangerButton : styles.primaryButton}
-              onPress={() => setSubscriptionActive((prev) => !prev)}
-            >
-              <Text style={styles.primaryButtonText}>
-                {subscriptionActive ? "Disable Subscription" : "Enable Subscription"}
+            <View style={styles.betaNotice}>
+              <Text style={styles.betaNoticeTitle}>Free beta access</Text>
+              <Text style={styles.betaNoticeText}>
+                Spottero is currently free while we test, improve reliability, and fix usability issues with early users.
               </Text>
-            </Pressable>
+              <Text style={styles.betaNoticeText}>
+                A paid plan may be introduced in the future. You will be notified before anything changes.
+              </Text>
+            </View>
+
+            <View style={styles.feedbackBox}>
+              <Text style={styles.cardTitle}>Send feedback</Text>
+              <Text style={styles.cardText}>
+                Help us improve Spottero before public launch. Bugs, confusing screens, missing features, and safety concerns are all useful.
+              </Text>
+              <TextInput
+                value={feedbackMessage}
+                onChangeText={setFeedbackMessage}
+                placeholder="Write your feedback..."
+                placeholderTextColor="#8b93a7"
+                style={[styles.input, styles.feedbackInput]}
+                multiline
+              />
+              <View style={styles.compactActionRow}>
+                <Pressable style={styles.primaryButtonCompact} onPress={submitFeedback} disabled={sendingFeedback}>
+                  <Text style={styles.primaryButtonText}>{sendingFeedback ? "Sending..." : "Submit"}</Text>
+                </Pressable>
+                <Pressable style={styles.secondaryButtonCompact} onPress={openFeedbackEmail}>
+                  <Text style={styles.secondaryButtonText}>Email us</Text>
+                </Pressable>
+              </View>
+              <Text style={styles.helpText}>spottero.app@gmail.com</Text>
+            </View>
+
+            <View style={styles.legalNoticeBox}>
+              <Text style={styles.cardTitle}>Beta legal notice</Text>
+              <Text style={styles.cardText}>
+                By using Spottero, you agree to use it responsibly, obey local parking rules, and understand that user-listed spaces are not guaranteed.
+              </Text>
+              <View style={styles.compactActionRow}>
+                <Pressable style={styles.secondaryButtonCompact} onPress={showBetaTerms}>
+                  <Text style={styles.secondaryButtonText}>Terms</Text>
+                </Pressable>
+                <Pressable style={styles.secondaryButtonCompact} onPress={showBetaPrivacy}>
+                  <Text style={styles.secondaryButtonText}>Privacy</Text>
+                </Pressable>
+              </View>
+            </View>
 
             <Pressable style={styles.primaryButton} onPress={updateProfile}>
               <Text style={styles.primaryButtonText}>Save Profile</Text>
@@ -3262,9 +3537,12 @@ function SpotteroApp({ session }: { session: Session }) {
           </View>
         )}
       </ScrollView>
+
+      <BottomNav current={screen} onNavigate={navigate} />
     </SafeAreaView>
   );
 }
+
 
 function MenuItem({ label, onPress }: { label: string; onPress: () => void }) {
   return (
@@ -3274,581 +3552,745 @@ function MenuItem({ label, onPress }: { label: string; onPress: () => void }) {
   );
 }
 
+const COLORS = {
+  bg: "#F4F1EA",
+  surface: "#FFFFFF",
+  surfaceAlt: "#F8F7F4",
+  text: "#111111",
+  muted: "#6F6F6F",
+  faint: "#A7A29A",
+  border: "#E8E2D7",
+  black: "#101010",
+  success: "#0A8F4A",
+  warning: "#B7791F",
+  danger: "#C62828",
+  accent: "#1D4ED8",
+};
+
+const SHADOW = {
+  shadowColor: "#000",
+  shadowOpacity: 0.08,
+  shadowRadius: 18,
+  shadowOffset: { width: 0, height: 10 },
+  elevation: 6,
+};
+
 const styles = StyleSheet.create({
-  markerDot: {
+  safe: { flex: 1, backgroundColor: COLORS.bg },
+  screenScroller: { flex: 1, backgroundColor: COLORS.bg },
+  page: { paddingHorizontal: 14, paddingBottom: 104 },
+  center: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  fixedHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    paddingBottom: 12,
+    backgroundColor: COLORS.bg,
+    zIndex: 20,
+  },
+  title: { color: COLORS.text, fontSize: 30, fontWeight: "900", letterSpacing: -1 },
+  headerSubtitle: { color: COLORS.muted, fontSize: 13, fontWeight: "700", marginTop: 2 },
+  headerPill: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...SHADOW,
+    shadowOpacity: 0.04,
+  },
+  headerPillText: { color: COLORS.text, fontSize: 13, fontWeight: "900" },
+  burger: { color: COLORS.text, fontSize: 28, fontWeight: "900" },
+
+
+  agreementBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 12,
+    marginBottom: 10,
+  },
+  checkbox: {
     width: 22,
     height: 22,
-    borderRadius: 11,
-    borderWidth: 3,
-    borderColor: "white",
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginRight: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: COLORS.surface,
   },
-  destinationMarker: { backgroundColor: "#2563eb" },
-  availableMarker: { backgroundColor: "#22c55e" },
-  claimedMarker: { backgroundColor: "#ef4444" },
-  safe: { flex: 1, backgroundColor: "#070b1a" },
+  checkboxChecked: {
+    backgroundColor: COLORS.black,
+    borderColor: COLORS.black,
+  },
+  checkboxMark: {
+    color: COLORS.surface,
+    fontWeight: "900",
+    fontSize: 14,
+  },
+  agreementText: {
+    flex: 1,
+    color: COLORS.muted,
+    fontSize: 13,
+    fontWeight: "700",
+    lineHeight: 18,
+  },
+  legalLinksRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginBottom: 12,
+  },
+  legalLink: {
+    color: COLORS.text,
+    fontWeight: "900",
+    fontSize: 13,
+    textDecorationLine: "underline",
+  },
+  legalSeparator: {
+    color: COLORS.faint,
+    fontWeight: "900",
+  },
+  feedbackBox: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 14,
+  },
+  legalNoticeBox: {
+    backgroundColor: "#F6F8FF",
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: "#DDE6FF",
+    marginBottom: 14,
+  },
+  feedbackInput: {
+    minHeight: 96,
+    textAlignVertical: "top",
+  },
+  compactActionRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 8,
+  },
+  primaryButtonCompact: {
+    flex: 1,
+    backgroundColor: COLORS.black,
+    borderRadius: 14,
+    paddingVertical: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryButtonCompact: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+    borderRadius: 14,
+    paddingVertical: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+
   authContainer: {
     flex: 1,
-    backgroundColor: "#070b1a",
+    backgroundColor: COLORS.bg,
     justifyContent: "center",
     padding: 22,
   },
   authTitle: {
-    color: "white",
-    fontSize: 44,
+    color: COLORS.text,
+    fontSize: 46,
     fontWeight: "900",
     textAlign: "center",
     marginBottom: 32,
+    letterSpacing: -1.5,
   },
   googleButton: {
-    backgroundColor: "white",
+    backgroundColor: COLORS.surface,
     padding: 16,
-    borderRadius: 14,
+    borderRadius: 18,
     alignItems: "center",
     marginBottom: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...SHADOW,
   },
-  googleButtonText: {
-    color: "#111827",
-    fontSize: 17,
-    fontWeight: "900",
-  },
+  googleButtonText: { color: COLORS.text, fontSize: 16, fontWeight: "900" },
   dividerText: {
-    color: "#9ca3af",
+    color: COLORS.muted,
     textAlign: "center",
     marginBottom: 14,
-    fontWeight: "700",
+    fontWeight: "800",
   },
-  center: {
-    flex: 1,
-    backgroundColor: "#070b1a",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  page: { paddingHorizontal: 16, paddingBottom: 80 },
-  fixedHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 18,
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    paddingBottom: 10,
-    backgroundColor: "#070b1a",
-    zIndex: 10,
-  },
-  burger: { color: "white", fontSize: 28, fontWeight: "800" },
-  title: { color: "white", fontSize: 30, fontWeight: "700" },
-  menu: {
-    backgroundColor: "#111827",
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "#25304a",
-    marginBottom: 16,
+
+  marketStage: { marginHorizontal: -16, marginTop: -4 },
+  mapWrapper: {
+    height: 540,
+    marginBottom: 0,
     overflow: "hidden",
+    position: "relative",
+    backgroundColor: "#DDD7CC",
   },
-  menuItem: {
+  map: { flex: 1 },
+  floatingSearchCard: {
+    position: "absolute",
+    top: 18,
+    left: 16,
+    right: 16,
+    backgroundColor: "rgba(255,255,255,0.96)",
+    borderRadius: 28,
     padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: "#25304a",
-  },
-  menuItemText: { color: "white", fontSize: 18, fontWeight: "700" },
-  searchBox: { marginBottom: 12 },
-  input: {
-    backgroundColor: "#111827",
-    color: "white",
-    padding: 16,
-    borderRadius: 14,
-    marginBottom: 12,
+    zIndex: 25,
     borderWidth: 1,
-    borderColor: "#25304a",
-    fontSize: 16,
+    borderColor: "rgba(255,255,255,0.9)",
+    shadowColor: "#000",
+    shadowOpacity: 0.16,
+    shadowRadius: 26,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 14,
   },
-  inputNoMargin: {
-    backgroundColor: "#111827",
-    color: "white",
-    padding: 16,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#25304a",
-    fontSize: 16,
-  },
-  loadingRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginTop: 8,
+  searchEyebrow: {
+    color: COLORS.muted,
+    fontSize: 12,
+    fontWeight: "900",
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
     marginBottom: 8,
   },
-  loadingText: { color: "#d1d5db" },
-  resultsBox: {
-    backgroundColor: "#111827",
-    borderRadius: 14,
-    marginTop: 8,
+  marketSheet: {
+    marginTop: -54,
+    marginHorizontal: 12,
+    backgroundColor: COLORS.surface,
+    borderRadius: 34,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.8)",
+    shadowColor: "#000",
+    shadowOpacity: 0.14,
+    shadowRadius: 32,
+    shadowOffset: { width: 0, height: -2 },
+    elevation: 16,
+  },
+  sheetHandle: {
+    width: 48,
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: "#D9D2C7",
+    alignSelf: "center",
+    marginBottom: 18,
+  },
+  sheetHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 14,
+    alignItems: "flex-start",
+    marginBottom: 14,
+  },
+  sheetTitle: { color: COLORS.text, fontSize: 25, fontWeight: "900", letterSpacing: -0.8 },
+  sheetSubtitle: { color: COLORS.muted, fontSize: 13, fontWeight: "700", lineHeight: 18, marginTop: 4, maxWidth: 250 },
+  sheetBadge: {
+    minWidth: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: COLORS.black,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  sheetBadgeText: { color: "white", fontSize: 12, fontWeight: "900", textTransform: "uppercase" },
+  statusGrid: { flexDirection: "row", gap: 8, marginBottom: 14 },
+  statusChip: {
+    flex: 1,
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 18,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  statusValue: { color: COLORS.text, fontSize: 14, fontWeight: "900" },
+  statusLabel: { color: COLORS.muted, fontSize: 11, fontWeight: "800", marginTop: 3 },
+  successBanner: {
+    backgroundColor: "#E8F7EE",
+    borderRadius: 18,
+    padding: 14,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: "#25304a",
-    overflow: "hidden",
+    borderColor: "#C8EBD5",
   },
-  resultItem: {
+  successBannerText: { color: COLORS.success, fontWeight: "900" },
+
+  markerDot: {
+    minWidth: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 2,
+    borderColor: "white",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  markerText: { color: "white", fontSize: 15, fontWeight: "900" },
+  destinationMarker: { backgroundColor: COLORS.accent },
+  availableMarker: { backgroundColor: COLORS.black },
+  claimedMarker: { backgroundColor: COLORS.warning },
+  priceMarker: {
+    minWidth: 54,
+    height: 36,
+    borderRadius: 18,
+    paddingHorizontal: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
+    borderColor: "white",
+    shadowColor: "#000",
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  priceMarkerText: { color: "white", fontSize: 14, fontWeight: "900" },
+
+  locateButton: {
+    position: "absolute",
+    right: 18,
+    bottom: 74,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: COLORS.surface,
+    alignItems: "center",
+    justifyContent: "center",
+    ...SHADOW,
+    zIndex: 15,
+  },
+  locateButtonText: { color: COLORS.text, fontSize: 24, fontWeight: "900" },
+
+  proSpotCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 28,
+    padding: 18,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...SHADOW,
+  },
+  proSpotCardBest: { borderColor: COLORS.black, borderWidth: 1.5, shadowOpacity: 0.12 },
+  proSpotHeader: { flexDirection: "row", justifyContent: "space-between", gap: 14, alignItems: "flex-start" },
+  proSpotTextBlock: { flex: 1, paddingRight: 8 },
+  recommendedTag: {
+    color: COLORS.success,
+    fontSize: 11,
+    fontWeight: "900",
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
+    marginBottom: 4,
+  },
+  proSpotEta: { color: COLORS.text, fontSize: 24, fontWeight: "900", letterSpacing: -0.8 },
+  proSpotAddress: { color: COLORS.muted, fontSize: 14, fontWeight: "700", marginTop: 4 },
+  pricePill: { backgroundColor: COLORS.black, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10 },
+  pricePillText: { color: "white", fontSize: 17, fontWeight: "900" },
+  proSpotMetricsRow: { flexDirection: "row", gap: 8, flexWrap: "wrap", marginTop: 14 },
+  metricPill: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  metricPillText: { color: COLORS.muted, fontSize: 12, fontWeight: "900" },
+  emptyStateCard: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 24,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginTop: 12,
+  },
+  emptyStateTitle: { color: COLORS.text, fontSize: 18, fontWeight: "900", marginBottom: 6 },
+
+  bottomNav: {
+    position: "absolute",
+    left: 14,
+    right: 14,
+    bottom: 14,
+    height: 72,
+    borderRadius: 28,
+    backgroundColor: "rgba(255,255,255,0.96)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-around",
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.9)",
+    shadowColor: "#000",
+    shadowOpacity: 0.14,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 18,
+  },
+  bottomNavItem: {
+    flex: 1,
+    height: 56,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bottomNavItemActive: { backgroundColor: COLORS.black },
+  bottomNavIcon: { color: COLORS.muted, fontSize: 17, fontWeight: "900" },
+  bottomNavIconActive: { color: "white" },
+  bottomNavLabel: { color: COLORS.muted, fontSize: 10, fontWeight: "900", marginTop: 2 },
+  bottomNavLabelActive: { color: "white" },
+
+  card: {
+    backgroundColor: COLORS.surface,
+    padding: 16,
+    marginBottom: 12,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...SHADOW,
+  },
+  bestCard: { borderColor: COLORS.black, borderWidth: 1.5 },
+  cardTitle: { color: COLORS.text, fontSize: 18, fontWeight: "900", marginBottom: 6, letterSpacing: -0.3 },
+  cardText: { color: COLORS.muted, fontSize: 14, fontWeight: "700", marginBottom: 5, lineHeight: 19 },
+  sectionTitle: { color: COLORS.text, fontSize: 24, fontWeight: "900", marginBottom: 12, letterSpacing: -0.8 },
+  label: { color: COLORS.text, fontSize: 14, fontWeight: "900", marginBottom: 8 },
+  meta: { color: COLORS.muted, fontSize: 14, fontWeight: "700", marginBottom: 10 },
+  liveMeta: { color: COLORS.success, fontSize: 13, fontWeight: "900", marginBottom: 12 },
+  helpText: { color: COLORS.muted, fontSize: 13, fontWeight: "700", lineHeight: 19, marginBottom: 12 },
+  betaNotice: {
+    backgroundColor: "#FFF8E7",
+    borderRadius: 16,
     padding: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: "#25304a",
-  },
-  resultText: { color: "white", fontSize: 15 },
-  meta: { color: "#d1d5db", fontSize: 16, marginBottom: 12 },
-  liveMeta: {
-    color: "#22c55e",
-    fontSize: 14,
-    fontWeight: "800",
+    borderWidth: 1,
+    borderColor: "#F3D89B",
     marginBottom: 12,
   },
-  helpText: {
-    color: "#93c5fd",
+  betaNoticeTitle: {
+    color: COLORS.text,
+    fontSize: 17,
+    fontWeight: "900",
+    marginBottom: 6,
+  },
+  betaNoticeText: {
+    color: COLORS.muted,
     fontSize: 14,
     fontWeight: "700",
     lineHeight: 20,
-    marginBottom: 12,
+    marginBottom: 4,
   },
-  warningText: {
-    color: "#fbbf24",
-    fontSize: 15,
-    fontWeight: "800",
-    marginBottom: 12,
+
+  inlinePanel: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginTop: 10,
+    marginBottom: 10,
   },
+
+  warningText: { color: COLORS.warning, fontSize: 14, fontWeight: "900", marginBottom: 12 },
   warningBox: {
-    backgroundColor: "#3b2f13",
-    borderColor: "#fbbf24",
+    backgroundColor: "#FFF8E8",
+    borderColor: "#F4D48E",
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 18,
     padding: 14,
     marginBottom: 14,
   },
-  statsBox: {
-    backgroundColor: "#0b1224",
+  timerText: { color: COLORS.success, fontSize: 16, fontWeight: "900", marginBottom: 6 },
+  badge: {
+    alignSelf: "flex-start",
+    color: COLORS.success,
+    fontSize: 12,
+    fontWeight: "900",
+    marginBottom: 8,
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
+  },
+  success: { color: COLORS.success, fontSize: 15, fontWeight: "900", marginBottom: 14 },
+  empty: { color: COLORS.muted, fontSize: 14, fontWeight: "700", lineHeight: 20 },
+
+  input: {
+    backgroundColor: COLORS.surfaceAlt,
+    color: COLORS.text,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 15,
+    marginBottom: 10,
     borderWidth: 1,
-    borderColor: "#25304a",
+    borderColor: COLORS.border,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  inputNoMargin: {
+    backgroundColor: COLORS.surfaceAlt,
+    color: COLORS.text,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  searchBox: { marginBottom: 12 },
+  loadingRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8, marginBottom: 8 },
+  loadingText: { color: COLORS.muted, fontWeight: "800" },
+  resultsBox: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 18,
+    marginTop: 8,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: "hidden",
+    maxHeight: 220,
+  },
+  resultItem: { padding: 14, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  resultText: { color: COLORS.text, fontSize: 14, fontWeight: "800" },
+
+  primaryButton: {
+    backgroundColor: COLORS.black,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 15,
+    alignItems: "center",
+    marginBottom: 10,
+  },
+  primaryButtonCompact: {
+    backgroundColor: COLORS.black,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
     borderRadius: 14,
-    padding: 14,
-    marginBottom: 14,
-  },
-  ratingBox: {
-    marginTop: 14,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: "#25304a",
-  },
-  ratingRow: {
-    flexDirection: "row",
-    gap: 8,
-    flexWrap: "wrap",
+    alignItems: "center",
     marginTop: 8,
   },
-  ratingButton: {
-    backgroundColor: "#1f2937",
-    borderColor: "#374151",
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-  },
-  ratingButtonText: {
-    color: "white",
-    fontWeight: "900",
-    fontSize: 14,
-  },
-  timerText: {
-    color: "#22c55e",
-    fontSize: 16,
-    fontWeight: "900",
-    marginBottom: 5,
-  },
-  avatarPreviewRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    marginBottom: 16,
-  },
-  avatarPreviewText: {
-    flex: 1,
-  },
-  carCardHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-  },
-  carCardText: {
-    flex: 1,
-  },
-  activeClaimHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 14,
-    marginBottom: 16,
-  },
-  activeClaimHeaderText: {
-    flex: 1,
-  },
-  codeBox: {
-    backgroundColor: "#020617",
-    borderWidth: 1,
-    borderColor: "#25304a",
-    borderRadius: 16,
-    padding: 16,
-    marginTop: 12,
-    marginBottom: 16,
-    alignItems: "center",
-  },
-  codeLabel: {
-    color: "#93c5fd",
-    fontSize: 14,
-    fontWeight: "800",
-    marginBottom: 6,
-    textTransform: "uppercase",
-  },
-  codeValue: {
-    color: "white",
-    fontSize: 36,
-    fontWeight: "900",
-    letterSpacing: 4,
-  },
-  carAvatar: {
-    height: 54,
-    position: "relative",
-    justifyContent: "center",
-    alignItems: "center",
-    marginVertical: 6,
-  },
-  carAvatarTop: {
-    width: "48%",
-    height: 18,
-    borderTopLeftRadius: 14,
-    borderTopRightRadius: 14,
-    borderWidth: 2,
-    borderColor: "white",
-    marginBottom: -4,
-    zIndex: 2,
-  },
-  carAvatarBody: {
-    width: "100%",
-    height: 30,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: "white",
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "center",
-    gap: 8,
-  },
-  carAvatarWindow: {
-    width: 16,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: "rgba(255,255,255,0.75)",
-  },
-  carAvatarWheelLeft: {
-    position: "absolute",
-    left: 12,
-    bottom: 0,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: "#020617",
-    borderWidth: 2,
-    borderColor: "#d1d5db",
-  },
-  carAvatarWheelRight: {
-    position: "absolute",
-    right: 12,
-    bottom: 0,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: "#020617",
-    borderWidth: 2,
-    borderColor: "#d1d5db",
-  },
-  searchResultsPanel: {
-    backgroundColor: "#0f172a",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#25304a",
-    padding: 8,
-    marginBottom: 14,
-    maxHeight: 230,
-  },
-  searchResultsPanelCompact: {
-    backgroundColor: "#0f172a",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#25304a",
-    padding: 8,
-    marginBottom: 8,
-  },
-  dropdownPanel: {
-    backgroundColor: "rgba(15, 23, 42, 0.9)",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#25304a",
-    padding: 12,
-    marginBottom: 14,
-  },
-  selectorSummary: {
-    backgroundColor: "#111827",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "#25304a",
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    marginBottom: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 12,
-  },
-  selectorSummaryDisabled: {
-    opacity: 0.6,
-  },
-  selectorSummaryText: {
-    color: "white",
-    fontSize: 16,
-    fontWeight: "800",
-    flex: 1,
-  },
-  selectorSummaryAction: {
-    color: "#93c5fd",
-    fontSize: 14,
-    fontWeight: "900",
-  },
-  selectorColorRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    flex: 1,
-  },
-  compactSizeBox: {
-    backgroundColor: "rgba(17, 24, 39, 0.75)",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#25304a",
-    padding: 14,
-    marginBottom: 14,
-  },
-  searchResultButton: {
-    paddingVertical: 11,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    marginBottom: 6,
-    backgroundColor: "#1f2937",
-    borderWidth: 1,
-    borderColor: "#374151",
-  },
-  searchResultButtonActive: {
-    backgroundColor: "#2563eb",
-    borderColor: "#60a5fa",
-  },
-  searchResultText: {
-    color: "white",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  colorGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
-    marginBottom: 14,
-  },
-  colorOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "#1f2937",
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "#374151",
-  },
-  colorOptionActive: {
-    backgroundColor: "#2563eb",
-    borderColor: "#60a5fa",
-  },
-  colorSwatch: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.65)",
-  },
-  colorSwatchLight: {
-    borderColor: "#111827",
-  },
-  mapWrapper: {
-    height: 280,
-    borderRadius: 18,
-    marginBottom: 18,
-    overflow: "hidden",
-    position: "relative",
-  },
-  map: { flex: 1 },
-  locateButton: {
-    position: "absolute",
-    right: 14,
-    bottom: 14,
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: "white",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  locateButtonText: {
-    color: "#2563eb",
-    fontSize: 28,
-    fontWeight: "900",
-  },
-  card: {
-    backgroundColor: "#111827",
-    padding: 18,
-    marginBottom: 16,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "#25304a",
-  },
-  historyItem: {
-    borderTopWidth: 1,
-    borderTopColor: "#25304a",
-    paddingTop: 14,
-    marginTop: 14,
-  },
-  bestCard: { borderColor: "#2563eb", borderWidth: 2 },
-  badge: {
-    color: "#93c5fd",
-    fontSize: 14,
-    fontWeight: "800",
-    marginBottom: 8,
-  },
-  cardTitle: {
-    color: "white",
-    fontSize: 20,
-    fontWeight: "800",
-    marginBottom: 6,
-  },
-  cardText: {
-    color: "#d1d5db",
-    fontSize: 16,
-    marginBottom: 5,
-  },
-  sectionTitle: {
-    color: "white",
-    fontSize: 24,
-    fontWeight: "800",
-    marginBottom: 14,
-  },
-  label: {
-    color: "#d1d5db",
-    fontSize: 16,
-    fontWeight: "700",
-    marginBottom: 8,
-  },
-  row: {
-    flexDirection: "row",
-    gap: 10,
-    flexWrap: "wrap",
-    marginBottom: 14,
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 10,
-  },
-  chip: {
-    backgroundColor: "#1f2937",
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "#374151",
-  },
-  chipActive: {
-    backgroundColor: "#2563eb",
-    borderColor: "#60a5fa",
-  },
-  chipText: {
-    color: "white",
-    fontWeight: "700",
-    fontSize: 15,
-  },
-  primaryButton: {
-    backgroundColor: "#3b82f6",
-    padding: 16,
-    borderRadius: 14,
-    alignItems: "center",
-    marginBottom: 14,
-  },
   primaryButtonSmall: {
-    backgroundColor: "#3b82f6",
-    padding: 13,
-    borderRadius: 12,
+    backgroundColor: COLORS.black,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 14,
     alignItems: "center",
     marginTop: 10,
   },
   primaryButtonHalf: {
     flex: 1,
-    backgroundColor: "#3b82f6",
-    padding: 13,
-    borderRadius: 12,
+    backgroundColor: COLORS.black,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 14,
     alignItems: "center",
   },
+  primaryButtonText: { color: "white", fontSize: 14, fontWeight: "900" },
   secondaryButton: {
-    backgroundColor: "#1f2937",
-    padding: 16,
-    borderRadius: 14,
+    backgroundColor: COLORS.surfaceAlt,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 15,
     alignItems: "center",
-    marginTop: 12,
+    marginTop: 8,
     borderWidth: 1,
-    borderColor: "#374151",
-    marginBottom: 14,
+    borderColor: COLORS.border,
+    marginBottom: 10,
   },
+  secondaryButtonText: { color: COLORS.text, fontSize: 14, fontWeight: "900" },
   dangerButton: {
-    backgroundColor: "#dc2626",
-    padding: 16,
-    borderRadius: 14,
+    backgroundColor: COLORS.danger,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 15,
     alignItems: "center",
-    marginTop: 14,
-    marginBottom: 14,
-  },
-  dangerButtonHalf: {
-    flex: 1,
-    backgroundColor: "#dc2626",
-    padding: 13,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  primaryButtonText: {
-    color: "white",
-    fontSize: 17,
-    fontWeight: "800",
-  },
-  secondaryButtonText: {
-    color: "white",
-    fontSize: 17,
-    fontWeight: "800",
-  },
-  empty: {
-    color: "#9ca3af",
-    fontSize: 16,
-    fontStyle: "italic",
     marginTop: 10,
     marginBottom: 10,
   },
-  success: {
-    color: "#22c55e",
-    fontSize: 16,
-    fontWeight: "800",
-    marginBottom: 14,
+  dangerButtonHalf: {
+    flex: 1,
+    backgroundColor: COLORS.danger,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    alignItems: "center",
   },
-  wallet: {
-    color: "white",
-    fontSize: 48,
-    fontWeight: "900",
+
+  row: { flexDirection: "row", gap: 8, flexWrap: "wrap", marginBottom: 10 },
+  actionRow: { flexDirection: "row", gap: 8, marginTop: 8 },
+  chip: {
+    backgroundColor: COLORS.surfaceAlt,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  chipActive: { backgroundColor: COLORS.black, borderColor: COLORS.black },
+  chipText: { color: COLORS.text, fontWeight: "900", fontSize: 14 },
+  chipTextActive: { color: COLORS.surface },
+
+  menu: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 16,
+    overflow: "hidden",
+    ...SHADOW,
+  },
+  menuItem: { padding: 16, borderBottomWidth: 1, borderBottomColor: COLORS.border },
+  menuItemText: { color: COLORS.text, fontSize: 16, fontWeight: "900" },
+
+  historyItem: { borderTopWidth: 1, borderTopColor: COLORS.border, paddingTop: 14, marginTop: 14 },
+  wallet: { color: COLORS.text, fontSize: 52, fontWeight: "900", marginBottom: 14, letterSpacing: -1.5 },
+
+  statsBox: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 16,
+  },
+  ratingBox: { backgroundColor: COLORS.surfaceAlt, borderRadius: 20, padding: 14, marginTop: 12, borderWidth: 1, borderColor: COLORS.border },
+  ratingRow: { flexDirection: "row", gap: 8, flexWrap: "wrap", marginTop: 10 },
+  ratingButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  ratingButtonText: { color: COLORS.text, fontSize: 18, fontWeight: "900" },
+
+  activeClaimHeader: {
+    backgroundColor: COLORS.black,
+    borderRadius: 24,
+    padding: 18,
+    marginBottom: 16,
+  },
+  activeClaimHeaderText: { color: "white", fontSize: 22, fontWeight: "900" },
+  codeBox: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginVertical: 12,
+  },
+  codeLabel: { color: COLORS.muted, fontSize: 12, fontWeight: "900", textTransform: "uppercase", letterSpacing: 0.8 },
+  codeValue: { color: COLORS.text, fontSize: 32, fontWeight: "900", letterSpacing: 3, marginTop: 4 },
+
+  carCardHeader: { flexDirection: "row", alignItems: "center", gap: 14 },
+  carCardText: { flex: 1 },
+  carAvatar: { width: 76, height: 44, position: "relative", justifyContent: "flex-end" },
+  carAvatarBody: {
+    height: 26,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: "rgba(255,255,255,0.8)",
+  },
+  carAvatarTop: {
+    position: "absolute",
+    top: 2,
+    left: 19,
+    right: 19,
+    height: 22,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: "rgba(255,255,255,0.8)",
+  },
+  carAvatarWindow: {
+    position: "absolute",
+    top: 8,
+    left: 30,
+    right: 30,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "rgba(255,255,255,0.55)",
+  },
+  carAvatarWheelLeft: { position: "absolute", bottom: 0, left: 14, width: 12, height: 12, borderRadius: 6, backgroundColor: "#111" },
+  carAvatarWheelRight: { position: "absolute", bottom: 0, right: 14, width: 12, height: 12, borderRadius: 6, backgroundColor: "#111" },
+  avatarPreviewRow: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 14 },
+  avatarPreviewText: { color: COLORS.muted, fontSize: 14, fontWeight: "800" },
+
+  colorGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 14 },
+  colorOption: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: COLORS.surface,
+  },
+  colorOptionActive: { borderColor: COLORS.black, borderWidth: 3 },
+  colorSwatch: { width: 32, height: 32, borderRadius: 16 },
+  colorSwatchLight: { borderWidth: 1, borderColor: COLORS.border },
+  selectorColorRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  selectorSummary: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 18,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 12,
+  },
+  selectorSummaryDisabled: { opacity: 0.5 },
+  selectorSummaryText: { color: COLORS.text, fontSize: 15, fontWeight: "900" },
+  selectorSummaryAction: { color: COLORS.muted, fontSize: 12, fontWeight: "800", marginTop: 4 },
+  dropdownPanel: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    marginBottom: 14,
+    padding: 10,
+    ...SHADOW,
+  },
+  searchResultsPanelCompact: { maxHeight: 260 },
+  searchResultButton: {
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    marginBottom: 6,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  searchResultButtonActive: { backgroundColor: COLORS.black },
+  searchResultText: { color: COLORS.text, fontWeight: "800" },
+  compactSizeBox: {
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     marginBottom: 14,
   },
 });
