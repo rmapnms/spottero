@@ -16,7 +16,10 @@
       }
     },
     "production": {
-      "autoIncrement": true
+      "environment": "production",
+      "ios": {
+        "image": "macos-sequoia-15.6-xcode-16.4"
+      }
     }
   },
   "submit": {
