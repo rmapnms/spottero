@@ -13,10 +13,16 @@
       "environment": "preview",
       "android": {
         "buildType": "apk"
+      },
+      "ios": {
+        "image": "latest"
       }
     },
     "production": {
-      "environment": "production"
+      "environment": "production",
+      "ios": {
+        "image": "latest"
+      }
     }
   },
   "submit": {
