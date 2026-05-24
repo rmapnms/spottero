@@ -2379,13 +2379,13 @@ PODS:
     - ReactCommon/turbomodule/core
     - SocketRocket
     - Yoga
-  - rnmapbox-maps (10.2.7):
+  - rnmapbox-maps (10.2.6):
     - MapboxMaps (~> 11.15.2)
     - React
     - React-Core
-    - rnmapbox-maps/DynamicLibrary (= 10.2.7)
+    - rnmapbox-maps/DynamicLibrary (= 10.2.6)
     - Turf
-  - rnmapbox-maps/DynamicLibrary (10.2.7):
+  - rnmapbox-maps/DynamicLibrary (10.2.6):
     - MapboxMaps (~> 11.15.2)
     - React
     - React-Core
@@ -2776,7 +2776,7 @@ SPEC CHECKSUMS:
   ReactCommon: 5f0e5c09a64a2717215dd84380e1a747810406f2
   RNCAsyncStorage: b44e8a4e798c3e1f56bffccd0f591f674fb9198f
   RNGestureHandler: 12a436b5074378be95468a57b62c165a1e24cfc9
-  rnmapbox-maps: acbc8579db2afef5395140d6835418349e1698e0
+  rnmapbox-maps: 2ed355c7948f8e310d54c9159f7fb7e8814ededc
   RNSVG: d3f55b1e5f680744764389119f1cb7512058672b
   SocketRocket: d4aabe649be1e368d1318fdf28a022d714d65748
   Turf: c9eb11a65d96af58cac523460fd40fec5061b081
