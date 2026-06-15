@@ -1,7 +1,10 @@
 node_modules
 .expo
 .git
+ios/Pods
 ios/build
+android/.gradle
+android/app/build
 android/build
 Library
 Library/**

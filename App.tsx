@@ -13,7 +13,7 @@ import {
 import Mapbox from "@rnmapbox/maps";
 import * as Location from "expo-location";
 import * as Notifications from "expo-notifications";
-import { Session } from "@supabase/supabase-js";
+import { Provider, Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import * as WebBrowser from "expo-web-browser";
 import { makeRedirectUri } from "expo-auth-session";
@@ -430,7 +430,7 @@ function AuthScreen() {
     else Alert.alert("Signup successful", "Check your email if confirmation is enabled.");
   }
 
-  async function signInWithGoogle() {
+  async function signInWithOAuthProvider(provider: Provider, label: string) {
     if (!acceptedTerms) {
       Alert.alert("Agreement required", "Please accept the beta Terms of Use and Privacy Notice before continuing.");
       return;
@@ -445,7 +445,7 @@ function AuthScreen() {
       });
 
       const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
+        provider,
         options: {
           redirectTo,
           skipBrowserRedirect: true,
@@ -453,12 +453,12 @@ function AuthScreen() {
       });
 
       if (error) {
-        Alert.alert("Google login error", error.message);
+        Alert.alert(`${label} login error`, error.message);
         return;
       }
 
       if (!data.url) {
-        Alert.alert("Google login error", "No login URL returned from Supabase.");
+        Alert.alert(`${label} login error`, "No login URL returned from Supabase.");
         return;
       }
 
@@ -483,7 +483,7 @@ function AuthScreen() {
         const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
 
         if (exchangeError) {
-          Alert.alert("Google login error", exchangeError.message);
+          Alert.alert(`${label} login error`, exchangeError.message);
         }
 
         return;
@@ -499,18 +499,26 @@ function AuthScreen() {
         });
 
         if (sessionError) {
-          Alert.alert("Google login error", sessionError.message);
+          Alert.alert(`${label} login error`, sessionError.message);
         }
 
         return;
       }
 
-      Alert.alert("Google login error", "No session returned from Google.");
+      Alert.alert(`${label} login error`, `No session returned from ${label}.`);
     } catch {
-      Alert.alert("Google login error", "Could not complete Google login.");
+      Alert.alert(`${label} login error`, `Could not complete ${label} login.`);
     } finally {
       setLoading(false);
     }
+  }
+
+  function signInWithApple() {
+    return signInWithOAuthProvider("apple", "Apple");
+  }
+
+  function signInWithGoogle() {
+    return signInWithOAuthProvider("google", "Google");
   }
 
 
@@ -531,6 +539,10 @@ function AuthScreen() {
   return (
     <SafeAreaView style={styles.authContainer} edges={["top", "left", "right", "bottom"]}>
       <Text style={styles.authTitle}>Spottero</Text>
+
+      <Pressable style={styles.appleButton} onPress={signInWithApple} disabled={loading}>
+        <Text style={styles.appleButtonText}>Continue with Apple</Text>
+      </Pressable>
 
       <Pressable style={styles.googleButton} onPress={signInWithGoogle} disabled={loading}>
         <Text style={styles.googleButtonText}>Continue with Google</Text>
@@ -589,6 +601,8 @@ function AuthScreen() {
 
 function SpotteroApp({ session }: { session: Session }) {
   const cameraRef = useRef<Mapbox.Camera>(null);
+  const suppressDestinationSearchRef = useRef(false);
+  const suppressSpotAddressSearchRef = useRef(false);
   const userId = session.user.id;
 
   const [screen, setScreen] = useState<Screen>("market");
@@ -787,6 +801,11 @@ function SpotteroApp({ session }: { session: Session }) {
 
   useEffect(() => {
     const timeout = setTimeout(() => {
+      if (suppressDestinationSearchRef.current) {
+        suppressDestinationSearchRef.current = false;
+        return;
+      }
+
       searchDestination(destination);
     }, 450);
 
@@ -795,6 +814,11 @@ function SpotteroApp({ session }: { session: Session }) {
 
   useEffect(() => {
     const timeout = setTimeout(() => {
+      if (suppressSpotAddressSearchRef.current) {
+        suppressSpotAddressSearchRef.current = false;
+        return;
+      }
+
       searchSpotAddress(spotAddress);
     }, 450);
 
@@ -1328,6 +1352,76 @@ function SpotteroApp({ session }: { session: Session }) {
     moveCamera(newRegion, 15);
   }
 
+  function formatCoordinateLabel(coordinate: Coordinate) {
+    return `${coordinate.latitude.toFixed(5)}, ${coordinate.longitude.toFixed(5)}`;
+  }
+
+  function formatReverseGeocodeAddress(place: Location.LocationGeocodedAddress | null | undefined) {
+    if (!place) return null;
+
+    const streetLine = [place.streetNumber, place.street].filter(Boolean).join(" ");
+    const parts = [
+      place.name && place.name !== streetLine ? place.name : null,
+      streetLine || null,
+      place.district,
+      place.city,
+      place.region,
+      place.postalCode,
+      place.country,
+    ].filter(Boolean);
+
+    return parts.length > 0 ? parts.join(", ") : null;
+  }
+
+  async function getCurrentLocationLabel(coordinate: Coordinate) {
+    const fallback = `Current location (${formatCoordinateLabel(coordinate)})`;
+
+    try {
+      const [place] = await Location.reverseGeocodeAsync(coordinate);
+      return formatReverseGeocodeAddress(place) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  async function useCurrentLocationAsDestination() {
+    const coordinate = await getCurrentLocationCoordinate();
+    if (!coordinate) return;
+
+    const label = await getCurrentLocationLabel(coordinate);
+
+    suppressDestinationSearchRef.current = true;
+    setDestination(label);
+    setSelectedDestination({
+      id: "current-location",
+      place_name: label,
+      center: [coordinate.longitude, coordinate.latitude],
+    });
+    setDestinationCoordinate(coordinate);
+    setDestinationResults([]);
+
+    await searchParkingAtCoordinate(coordinate);
+  }
+
+  async function useCurrentLocationAsSpot() {
+    const coordinate = await getCurrentLocationCoordinate();
+    if (!coordinate) return;
+
+    const label = await getCurrentLocationLabel(coordinate);
+    const newRegion = {
+      ...coordinate,
+      latitudeDelta: 0.01,
+      longitudeDelta: 0.01,
+    };
+
+    suppressSpotAddressSearchRef.current = true;
+    setSpotAddress(label);
+    setSpotCoordinate(coordinate);
+    setSpotAddressResults([]);
+    setRegion(newRegion);
+    moveCamera(newRegion, 16);
+  }
+
   async function trackDriverProgress(handoff: Handoff) {
     const spot = spots.find((item) => item.id === handoff.spot_id);
 
@@ -1696,21 +1790,24 @@ function SpotteroApp({ session }: { session: Session }) {
     ]);
   }
 
-  async function searchParking() {
+  function validateParkingSearchReady() {
     if (!activeCar) {
       Alert.alert("No car selected", "Add and select a car first.");
       navigate("cars");
-      return;
+      return false;
     }
 
     if (!activeCar.license_plate) {
       Alert.alert("License plate required", "Add a license plate to your selected car first.");
       navigate("cars");
-      return;
+      return false;
     }
 
-    if (!selectedDestination || !destinationCoordinate) {
-      Alert.alert("Destination required", "Search and select a destination first.");
+    return true;
+  }
+
+  async function searchParkingAtCoordinate(coordinate: Coordinate) {
+    if (!validateParkingSearchReady()) {
       return;
     }
 
@@ -1719,14 +1816,23 @@ function SpotteroApp({ session }: { session: Session }) {
     await loadSpots();
 
     const destinationRegion = {
-      latitude: destinationCoordinate.latitude,
-      longitude: destinationCoordinate.longitude,
+      latitude: coordinate.latitude,
+      longitude: coordinate.longitude,
       latitudeDelta: 0.012,
       longitudeDelta: 0.012,
     };
 
     setRegion(destinationRegion);
     moveCamera(destinationRegion, 15);
+  }
+
+  async function searchParking() {
+    if (!selectedDestination || !destinationCoordinate) {
+      Alert.alert("Destination required", "Search and select a destination first.");
+      return;
+    }
+
+    await searchParkingAtCoordinate(destinationCoordinate);
   }
 
   async function listMySpot() {
@@ -2490,6 +2596,10 @@ function SpotteroApp({ session }: { session: Session }) {
                   style={styles.inputNoMargin}
                 />
 
+                <Pressable style={styles.locationShortcutButton} onPress={useCurrentLocationAsDestination}>
+                  <Text style={styles.locationShortcutText}>Use current location</Text>
+                </Pressable>
+
                 {searchingDestination && (
                   <View style={styles.loadingRow}>
                     <ActivityIndicator />
@@ -2665,6 +2775,10 @@ function SpotteroApp({ session }: { session: Session }) {
               placeholderTextColor="#8b93a7"
               style={styles.input}
             />
+
+            <Pressable style={styles.locationShortcutButton} onPress={useCurrentLocationAsSpot}>
+              <Text style={styles.locationShortcutText}>Use my current spot</Text>
+            </Pressable>
 
             {searchingSpotAddress && (
               <View style={styles.loadingRow}>
@@ -3691,14 +3805,6 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 8,
   },
-  primaryButtonCompact: {
-    flex: 1,
-    backgroundColor: COLORS.black,
-    borderRadius: 14,
-    paddingVertical: 11,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   secondaryButtonCompact: {
     flex: 1,
     backgroundColor: COLORS.surface,
@@ -3735,6 +3841,15 @@ const styles = StyleSheet.create({
     ...SHADOW,
   },
   googleButtonText: { color: COLORS.text, fontSize: 16, fontWeight: "900" },
+  appleButton: {
+    backgroundColor: COLORS.black,
+    padding: 16,
+    borderRadius: 18,
+    alignItems: "center",
+    marginBottom: 12,
+    ...SHADOW,
+  },
+  appleButtonText: { color: "white", fontSize: 16, fontWeight: "900" },
   dividerText: {
     color: COLORS.muted,
     textAlign: "center",
@@ -4074,6 +4189,22 @@ const styles = StyleSheet.create({
   },
   resultItem: { padding: 14, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   resultText: { color: COLORS.text, fontSize: 14, fontWeight: "800" },
+  locationShortcutButton: {
+    alignSelf: "flex-start",
+    backgroundColor: "#E8F7EE",
+    borderRadius: 999,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    marginTop: 8,
+    marginBottom: 4,
+    borderWidth: 1,
+    borderColor: "#C8EBD5",
+  },
+  locationShortcutText: {
+    color: COLORS.success,
+    fontSize: 13,
+    fontWeight: "900",
+  },
 
   primaryButton: {
     backgroundColor: COLORS.black,
@@ -4195,7 +4326,7 @@ const styles = StyleSheet.create({
     padding: 18,
     marginBottom: 16,
   },
-  activeClaimHeaderText: { color: "white", fontSize: 22, fontWeight: "900" },
+  activeClaimHeaderText: { flex: 1 },
   codeBox: {
     backgroundColor: COLORS.surfaceAlt,
     borderRadius: 22,
@@ -4238,7 +4369,7 @@ const styles = StyleSheet.create({
   carAvatarWheelLeft: { position: "absolute", bottom: 0, left: 14, width: 12, height: 12, borderRadius: 6, backgroundColor: "#111" },
   carAvatarWheelRight: { position: "absolute", bottom: 0, right: 14, width: 12, height: 12, borderRadius: 6, backgroundColor: "#111" },
   avatarPreviewRow: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 14 },
-  avatarPreviewText: { color: COLORS.muted, fontSize: 14, fontWeight: "800" },
+  avatarPreviewText: { flex: 1 },
 
   colorGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginBottom: 14 },
   colorOption: {

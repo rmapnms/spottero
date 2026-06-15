@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "icon": "./assets/spottero-icon.png",
     "userInterfaceStyle": "light",
-    "newArchEnabled": false,
+    "newArchEnabled": true,
     "splash": {
       "image": "./assets/spottero-splash-icon.png",
       "resizeMode": "contain",
@@ -15,7 +15,6 @@
     },
     "ios": {
       "supportsTablet": true,
-      "jsEngine": "jsc",
       "bundleIdentifier": "com.enemesios.spottero",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
